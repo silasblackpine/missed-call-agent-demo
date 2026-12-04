@@ -11,6 +11,7 @@ TWIML = '<?xml version="1.0"?><Response><Connect><Stream url="wss://x"/></Connec
 @pytest.fixture(autouse=True)
 def skip_sig(monkeypatch):
     monkeypatch.setenv("SKIP_TWILIO_VALIDATION", "true")
+    monkeypatch.setenv("APP_ENV", "test")
     monkeypatch.setenv("ELEVENLABS_API_KEY", "test")
 
 
