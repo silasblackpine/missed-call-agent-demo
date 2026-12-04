@@ -150,7 +150,7 @@ In Twilio Console → Phone Numbers → Manage → Active numbers → your numbe
 | `ENABLE_RESEND`, `RESEND_API_KEY`, `RESEND_FROM`, `NOTIFY_EMAIL` | no | Owner notification email |
 | `DATABASE_URL` | yes in production | Postgres URL (pooled) for opt-outs + consent; unset = in-memory locally, SMS disabled in production |
 | `APP_ENV` | no | Set to `production` to enforce `DATABASE_URL` outside Vercel (`VERCEL_ENV` is set by Vercel automatically) |
-| `SKIP_TWILIO_VALIDATION` | no | Local dev only |
+| `SKIP_TWILIO_VALIDATION` | no | Local dev only – ignored unless `APP_ENV` is `development` or `test`, and always ignored on Vercel |
 
 ## License
 

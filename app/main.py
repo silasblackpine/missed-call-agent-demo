@@ -145,10 +145,28 @@ def is_clear_sms_consent(answer: object) -> bool:
     return any(_has_ngram(tokens, phrase) for phrase in _CONSENT_AFFIRM_PHRASES)
 
 
+def twilio_validation_skippable() -> bool:
+    """Skipping signature checks is for local dev and tests only.
+
+    Never on Vercel (preview deployments are public too), and only when
+    APP_ENV is explicitly development or test. A missing APP_ENV counts
+    as production, so validation stays on.
+    """
+    return (
+        flag("SKIP_TWILIO_VALIDATION")
+        and not env("VERCEL_ENV")
+        and env("APP_ENV").lower() in {"development", "test"}
+    )
+
+
 async def verified_form(request: Request) -> dict:
     form = dict(await request.form())
-    if flag("SKIP_TWILIO_VALIDATION"):
+    if twilio_validation_skippable():
         return form
+    token = env("TWILIO_AUTH_TOKEN")
+    if not token:
+        # An empty key would make every signature forgeable – reject instead.
+        raise HTTPException(status_code=503, detail="Twilio validation not configured")
     url = str(request.url)
     base = env("PUBLIC_BASE_URL")
     if base:
@@ -156,7 +174,7 @@ async def verified_form(request: Request) -> dict:
         if request.url.query:
             url += "?" + request.url.query
     sig = request.headers.get("X-Twilio-Signature", "")
-    if not RequestValidator(env("TWILIO_AUTH_TOKEN")).validate(url, form, sig):
+    if not RequestValidator(token).validate(url, form, sig):
         raise HTTPException(status_code=403, detail="Invalid Twilio signature")
     return form
 
