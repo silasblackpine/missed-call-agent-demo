@@ -12,7 +12,7 @@ from twilio.request_validator import RequestValidator
 from twilio.twiml.messaging_response import MessagingResponse
 from twilio.twiml.voice_response import VoiceResponse
 
-from . import consent, integrations, optout, storage
+from . import consent, integrations, optout, pager, storage
 from .config import env, flag
 
 log = logging.getLogger("missed_call")
@@ -564,6 +564,66 @@ async def send_text_tool(request: Request, x_tool_secret: str | None = Header(de
     except Exception:
         log.exception("send-text failed for %s", caller)
         return {"ok": False, "reason": "send_failed"}
+
+
+@app.post("/api/tools/send-page")
+async def send_page_tool(request: Request, x_tool_secret: str | None = Header(default=None)):
+    """Server tool for Pine's emergency branch: texts the on-call tech once per conversation.
+
+    Same X-Tool-Secret auth as send-text (fail closed if unset). The recipient is
+    ON_CALL_NUMBER (falls back to FORWARD_TO_NUMBER), never a value from the request.
+    At most one page per conversation id; a failed send releases the claim so Pine
+    can try once more. Logs the Twilio message SID, never secrets.
+    """
+    if not _tool_secret_ok(x_tool_secret):
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        body = {}
+    params = body["parameters"] if isinstance(body.get("parameters"), dict) else body
+    convo = pager.clean(params.get("conversation_id") or body.get("conversation_id")
+                        or params.get("call_sid"), 120)
+    name = pager.clean(params.get("caller_name"), 60)
+    callback = pager.clean(params.get("callback_number"), 30)
+    address = pager.clean(params.get("service_address"))
+    issue = pager.clean(params.get("issue"))
+    if not convo or not issue or not (name or callback):
+        return {"ok": False, "reason": "invalid_request"}
+
+    to_number = pager.on_call_number()
+    if not to_number or not env("TWILIO_PHONE_NUMBER"):
+        log.error("send-page: on-call number or sender not configured")
+        return {"ok": False, "reason": "not_configured"}
+
+    try:
+        claimed = pager.claim(convo)
+    except Exception:
+        log.exception("send-page: claim store failed")
+        return {"ok": False, "reason": "page_store_failed"}
+    if not claimed:
+        log.info("send-page: already paged for conversation %s", convo)
+        return {"ok": False, "reason": "already_paged"}
+
+    text = pager.page_body(name, callback, address, issue,
+                           pager.vulnerable_flag(params.get("vulnerable")))
+    try:
+        sid = integrations.send_page_sms(to_number, text)
+    except Exception:
+        log.exception("send-page failed for conversation %s", convo)
+        try:
+            pager.release(convo, failed=True)
+        except Exception:
+            log.exception("send-page: could not release claim for %s", convo)
+        return {"ok": False, "reason": "send_failed"}
+    try:
+        pager.release(convo, sid, failed=False)
+    except Exception:
+        log.exception("send-page: could not record sid for %s", convo)
+    log.info("send-page sent conversation=%s to=***%s sid=%s", convo, to_number[-4:], sid)
+    return {"ok": True, "reason": "sent"}
 
 
 @app.post("/api/sms")

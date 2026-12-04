@@ -153,3 +153,15 @@ def test_consent_recorded_before_sms(mc, client):
     finally:
         consent.set_store(consent.log_store)
     assert order == ["consent", "sms"]
+
+
+def test_page_claim_is_once_per_conversation_and_release(sql):
+    s, db = sql
+    assert s.claim_page("conv_1") is True
+    assert s.claim_page("conv_1") is False
+    s.release_page("conv_1", "SMabc", failed=False)
+    assert _rows(db, "SELECT message_sid FROM page_log WHERE conversation_id='conv_1'") == [("SMabc",)]
+    assert s.claim_page("conv_1") is False
+    s.claim_page("conv_2")
+    s.release_page("conv_2", failed=True)
+    assert s.claim_page("conv_2") is True
