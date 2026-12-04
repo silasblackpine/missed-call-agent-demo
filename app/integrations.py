@@ -31,6 +31,14 @@ def send_booking_sms(to_number: str) -> str:
     return msg.sid
 
 
+def send_page_sms(to_number: str, body: str) -> str:
+    """Urgent internal page to the on-call tech, from the business toll-free number."""
+    msg = get_twilio_client().messages.create(
+        to=to_number, from_=env("TWILIO_PHONE_NUMBER"), body=body
+    )
+    return msg.sid
+
+
 def create_hubspot_lead(phone: str) -> dict | None:
     if not flag("ENABLE_HUBSPOT"):
         return None

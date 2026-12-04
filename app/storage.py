@@ -71,6 +71,29 @@ class SqlStorage:
         row = self._exec("SELECT blocked FROM sms_opt_outs WHERE phone = ?", (phone,), fetch=True)
         return bool(row and row[0])
 
+    # page rate-limit interface (one on-call page per conversation)
+    def _ensure_page_table(self) -> None:
+        self._exec(
+            "CREATE TABLE IF NOT EXISTS page_log (conversation_id TEXT PRIMARY KEY, "
+            "message_sid TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL)"
+        )
+
+    def claim_page(self, conversation_id: str) -> bool:
+        self._ensure_page_table()
+        row = self._exec(
+            "INSERT INTO page_log (conversation_id, created_at) VALUES (?, ?) "
+            "ON CONFLICT (conversation_id) DO NOTHING RETURNING conversation_id",
+            (conversation_id, _now()), fetch=True,
+        )
+        return row is not None
+
+    def release_page(self, conversation_id: str, message_sid: str = "", failed: bool = True) -> None:
+        if failed:
+            self._exec("DELETE FROM page_log WHERE conversation_id = ?", (conversation_id,))
+        else:
+            self._exec("UPDATE page_log SET message_sid = ? WHERE conversation_id = ?",
+                       (message_sid, conversation_id))
+
     # consent store interface
     def __call__(self, record: dict) -> None:
         self._exec(
@@ -95,7 +118,7 @@ class MissingDatabaseStore:
     def _fail(self, *_a, **_k):
         raise RuntimeError("DATABASE_URL is required in production")
 
-    block = unblock = is_blocked = __call__ = _fail
+    block = unblock = is_blocked = __call__ = claim_page = release_page = _fail
 
 
 def is_production() -> bool:
@@ -104,7 +127,7 @@ def is_production() -> bool:
 
 def configure_from_env():
     url = env("DATABASE_URL")
-    from . import consent, optout
+    from . import consent, optout, pager
 
     if not url:
         if is_production():
@@ -113,11 +136,13 @@ def configure_from_env():
             store = MissingDatabaseStore()
             optout.set_store(store)
             consent.set_store(store)
+            pager.set_store(store)
             return store
         return None
 
     store = postgres_storage(url)
     optout.set_store(store)
     consent.set_store(store)
+    pager.set_store(store)
     log.info("durable Postgres storage enabled")
     return store
