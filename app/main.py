@@ -575,7 +575,25 @@ async def inbound_sms(request: Request):
     """
     form = await verified_form(request)
     sender = form.get("From", "")
-    keyword = optout.handle_keyword(sender, form.get("Body", ""))
+    body = form.get("Body", "")
+    try:
+        keyword = optout.handle_keyword(sender, body)
+    except Exception:
+        # The opt-out store is unreachable (e.g. the database is paused). Never
+        # return a raw 500, and never lose a STOP quietly: log it loudly so it can
+        # be re-applied by hand. Meanwhile is_blocked() keeps failing closed, and
+        # on the toll-free number the carrier blocks texts to a STOP sender anyway.
+        word = optout.normalize(body)
+        last4 = sender[-4:] if sender else "????"
+        if word in optout.STOP_KEYWORDS:
+            log.critical("OPT-OUT NOT SAVED: %s from ...%s could not be written to the "
+                         "opt-out store; re-apply it once the database is back", word, last4)
+        elif word in optout.START_KEYWORDS:
+            log.error("opt-in not saved: %s from ...%s could not be written; the number "
+                      "stays blocked until it texts START again", word, last4)
+        else:
+            log.exception("inbound SMS keyword handling failed for ...%s", last4)
+        keyword = None
     resp = MessagingResponse()
     if keyword == "help":
         resp.message(HELP_REPLY)
