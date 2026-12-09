@@ -47,9 +47,13 @@ def is_blocked(number: str) -> bool:
         return True
 
 
+def normalize(body: str) -> str:
+    return (body or "").strip().upper().rstrip(".!")
+
+
 def handle_keyword(number: str, body: str) -> str | None:
     """Record a keyword from an inbound text. Returns 'stop', 'start', 'help' or None."""
-    word = (body or "").strip().upper().rstrip(".!")
+    word = normalize(body)
     if not number:
         return None
     if word in STOP_KEYWORDS:
